@@ -1,0 +1,31 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(npm:*)",
+      "Bash(npx:*)",
+      "Bash(cargo:*)",
+      "Bash(rustup:*)",
+      "Bash(ls:*)",
+      "Bash(mkdir:*)",
+      "Bash(pwd)",
+      "Bash(which:*)",
+      "Bash(curl:*)",
+      "Bash(sw_vers)",
+      "Read(//Users/joshua/PycharmProjects/**)",
+      "Read(//Users/joshua/website_projects/**)",
+      "WebFetch",
+      "WebSearch",
+      "Write",
+      "Edit",
+      "Glob",
+      "Grep",
+      "Bash(find /Users/joshua/PycharmProjects/prettywriter/src-tauri/target -path */tauri-plugin-dialog* -name *.rs)",
+      "Read(//Users/joshua/.cargo/registry/src/**)",
+      "Bash(grep -n \"FilePath\\\\|pick_folder\" /Users/joshua/.cargo/registry/src/index.crates.io-*/tauri-plugin-dialog-*/src/desktop.rs)",
+      "Bash(grep -n \"pub enum FilePath\\\\|pub struct FilePath\\\\|impl.*FilePath\\\\|fn.*path\" /Users/joshua/.cargo/registry/src/index.crates.io-*/tauri-plugin-dialog-*/src/lib.rs)",
+      "Bash(grep -rn \"FilePath\" /Users/joshua/.cargo/registry/src/index.crates.io-*/tauri-plugin-dialog-*/src/lib.rs)",
+      "Bash(grep -n \"pub enum FilePath\\\\|fn.*path_buf\\\\|fn.*as_path\\\\|fn.*into_path\\\\|impl.*Into.*Path\\\\|impl.*AsRef.*Path\\\\|impl.*From.*FilePath\" /Users/joshua/.cargo/registry/src/index.crates.io-*/tauri-plugin-fs-*/src/lib.rs)",
+      "Bash(grep -rn \"pub enum FilePath\\\\|pub struct FilePath\" /Users/joshua/.cargo/registry/src/index.crates.io-*/tauri-plugin-fs-*/src/)"
+    ]
+  }
+}
