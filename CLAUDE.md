@@ -4,30 +4,36 @@
 
 PrettyWriter is a desktop writing application for macOS — a simple, elegant word processor in the spirit of iA Writer. The goal is a distraction-free writing environment with a dark typewriter aesthetic: black background, soft white monospaced text, and nothing else competing for the writer's attention.
 
-Unlike iA Writer or other writing tools that store documents as individual text/markdown files on disk, PrettyWriter keeps all documents in a local SQLite database. Each document has a title, body, creation and update timestamps, freeform tags, and can be filed into one or more categories.
+Unlike iA Writer or other writing tools that store documents as individual text/markdown files on disk, PrettyWriter keeps all documents in a local SQLite database. Each document has a title, body, creation and update timestamps, freeform tags, and can be filed into a single category.
 
 ### The Category System
 
-Categories are hierarchical — they form a tree structure like folders. A category can contain subcategories to any depth (e.g. `poems/2026/March/`). The key difference from a traditional folder system is that a single document can belong to multiple category paths simultaneously. For example, one poem could live in `poems/2026/March/`, `poems/love/`, and `letters/` all at once. This gives the writer flexible, overlapping ways to organise their work without duplicating documents.
+Categories are hierarchical — they form a tree structure like folders. A category can contain subcategories to any depth (e.g. `poems/2026/March/`). A document has a single optional `category_id` foreign key. Category paths are created on demand via `ensure_category_path` (e.g. "poems/2026/March" creates any missing nodes).
 
 ### The Interface
 
 The app has three main areas:
 
-1. **Sidebar (left, hideable):** Shows a scrollable list of all documents. Each entry displays the document's title, date, tags, and the first line or two of the body text as a preview. Clicking a document in the list selects it and shows its metadata (title, dates, tags, category assignments) in an editable panel in the main area. The sidebar also contains a collapsible category tree for browsing and managing the folder structure. The sidebar can be toggled open/closed to give the writer a full-width distraction-free view.
+1. **Sidebar (left, hideable):** Has a three-way toggle at the top: **Recent** (docs sorted by updated_at), **Category** (tree view with docs nested under their category, plus uncategorized at the bottom), and **Tags** (docs grouped by tag). Sidebar can be toggled with ⌘B.
 
-2. **Main content area (centre):** When a document is selected but not yet opened, this shows the metadata panel where the writer can edit the document's title, tags, and category assignments, and see its creation/update dates. Clicking "Open" switches to the full editor view — a clean, full-width textarea styled like a typewriter: monospaced font (JetBrains Mono), generous line height and padding, a soft green caret. The editor auto-saves after 800ms of inactivity.
+2. **Main content area (centre):** Clicking a document opens it immediately — a compact **top bar** shows the title (editable inline), tags (chip input), and category (shown as a chip or "+ category" button). Below that is the full **editor** — a plain `<textarea>` styled like a typewriter: JetBrains Mono, generous line height, soft green caret. The editor auto-saves after 800ms of inactivity, flushes on document switch, and flushes on window close.
 
-3. **Status bar (bottom):** A slim bar showing word count, line count, and a toggle to turn browser spellcheck on or off. Only visible when a document is open in the editor.
+3. **Status bar (bottom, below editor only):** A slim bar showing word count, line count, and a spellcheck on/off toggle. Only visible when a document is open.
 
 ### The Aesthetic
 
 Dark, minimal, monospace. No gradients, no shadows, no rounded corners except on small interactive elements. The look is "text editor in a dark terminal" — not "modern SaaS app." Background is `#1a1a1a`, text is `#d4d4d4` (11.4:1 contrast ratio, exceeding WCAG AAA), with a muted teal accent (`#55aa99`) for the caret and active state indicators.
 
+### Native Menu
+
+- **File > Import Documents… (⌘I)** — multi-file picker for `.txt`/`.md` files. Title extracted from `# heading` or filename. File creation date preserved as `created_at`. Frontend refreshes via `documents-changed` event.
+- **File > Change Database Location…** — folder picker to relocate the SQLite database. Moves files, reopens connection, persists choice in `config.json`.
+
 ## Tech Stack
 - **Backend:** Tauri v2, Rust, rusqlite (bundled SQLite)
 - **Frontend:** Svelte 5 + TypeScript, Vite
 - **Font:** JetBrains Mono (bundled .woff2)
+- **CLI:** `pw` binary (clap), shares the same database
 - **No additional UI libraries** — intentionally minimal
 
 ## Color Palette
@@ -44,15 +50,6 @@ Dark, minimal, monospace. No gradients, no shadows, no rounded corners except on
 
 ## Database Schema
 ```sql
-CREATE TABLE documents (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    title TEXT NOT NULL DEFAULT 'Untitled',
-    body TEXT NOT NULL DEFAULT '',
-    tags TEXT NOT NULL DEFAULT '[]',  -- JSON array of strings
-    created_at TEXT NOT NULL DEFAULT (datetime('now')),
-    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
-);
-
 CREATE TABLE categories (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,
@@ -60,16 +57,20 @@ CREATE TABLE categories (
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
-CREATE TABLE document_categories (
-    document_id INTEGER NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
-    category_id INTEGER NOT NULL REFERENCES categories(id) ON DELETE CASCADE,
-    PRIMARY KEY (document_id, category_id)
+CREATE TABLE documents (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    title TEXT NOT NULL DEFAULT 'Untitled',
+    body TEXT NOT NULL DEFAULT '',
+    tags TEXT NOT NULL DEFAULT '[]',  -- JSON array of strings
+    category_id INTEGER REFERENCES categories(id) ON DELETE SET NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 ```
 - Adjacency list model for hierarchical categories
-- Documents assigned to leaf categories; full path derived via parent chain
+- Single category per document (nullable FK, ON DELETE SET NULL)
 - WAL mode + foreign keys enabled
-- A document can belong to multiple category paths (e.g. poems/2026/March AND letters/)
+- DB location configurable via File menu; persisted in `config.json` in the default app data dir
 
 ## File Structure
 ```
@@ -82,7 +83,7 @@ prettywriter/
 ├── .gitignore
 ├── src/
 │   ├── main.ts
-│   ├── App.svelte              # Root grid layout
+│   ├── App.svelte              # Root layout: sidebar + main + statusbar
 │   ├── app.css                 # Global styles, CSS vars, fonts
 │   ├── lib/
 │   │   ├── types.ts            # TS interfaces
@@ -90,13 +91,14 @@ prettywriter/
 │   │   ├── stores.ts           # Svelte stores + derived category tree
 │   │   └── utils.ts            # wordCount, lineCount, formatDate
 │   ├── components/
-│   │   ├── Sidebar.svelte      # Collapsible container
-│   │   ├── DocumentList.svelte # Scrollable doc list
+│   │   ├── Sidebar.svelte      # Collapsible container + mode toggle
+│   │   ├── DocumentList.svelte # Scrollable doc list (recent mode)
 │   │   ├── DocumentCard.svelte # Title, date, preview, tags
-│   │   ├── CategoryTree.svelte # Tree root + add button
-│   │   ├── CategoryNode.svelte # Recursive tree node
-│   │   ├── MetadataPanel.svelte# Title/tags/categories editor
-│   │   ├── Editor.svelte       # Textarea with auto-save
+│   │   ├── CategoryTree.svelte # Tree view with nested docs (category mode)
+│   │   ├── CategoryNode.svelte # Recursive tree node with doc children
+│   │   ├── TagList.svelte      # Docs grouped by tag (tags mode)
+│   │   ├── MetadataPanel.svelte# Top bar: title/tags/category editor
+│   │   ├── Editor.svelte       # Textarea with auto-save + flush on switch/close
 │   │   ├── StatusBar.svelte    # Word/line count, spellcheck toggle
 │   │   └── TagInput.svelte     # Chip-style tag management
 │   └── assets/fonts/
@@ -109,14 +111,17 @@ prettywriter/
     ├── capabilities/default.json
     └── src/
         ├── main.rs             # Entry point, calls lib::run()
-        ├── lib.rs              # Tauri builder, state setup, command registration
-        ├── db.rs               # DB init, migrations, AppDatabase struct
+        ├── lib.rs              # Tauri builder, menu, state setup, import handler
+        ├── config.rs           # AppConfig: read/write config.json, DB path resolution
+        ├── db.rs               # DB init, migrations, relocate(), AppDatabase struct
         ├── models.rs           # Rust structs (Document, Category, etc.)
         ├── errors.rs           # AppError with From impls
-        └── commands/
-            ├── mod.rs
-            ├── documents.rs    # list, get, create, update, delete
-            └── categories.rs   # list, create, delete, ensure_path
+        ├── commands/
+        │   ├── mod.rs
+        │   ├── documents.rs    # list, get, create, update, delete
+        │   └── categories.rs   # list, create, delete, ensure_path
+        └── bin/
+            └── cli.rs          # `pw` CLI binary
 ```
 
 ## Tauri Commands
@@ -132,13 +137,36 @@ prettywriter/
 | `delete_category` | `id: i64` | `()` |
 | `ensure_category_path` | `path: String` | `i64` (leaf ID) |
 
+## CLI (`pw`)
+```
+pw categories                       # show category tree (alias: pw cats)
+pw tags                             # list all tags with document counts
+pw find [query]                     # search by title, or list all
+pw find --tag draft                 # find docs by tag
+pw read <id>                        # print document to stdout
+pw edit <id> --title "New Title"    # rename
+pw edit <id> --add-tag / --remove-tag
+pw edit <id> --category poems/2026  # set category
+pw edit <id> --clear-category       # remove category
+pw import *.md                      # import .txt/.md files
+pw import --category journal --tag new notes/*.txt
+```
+Global option: `--db-dir <path>` overrides database location.
+
+Build: `cargo build --bin pw --release` (from `src-tauri/`).
+
 ## Key Design Decisions
 - **Plain `<textarea>`** for editor — native spellcheck, zero deps, typewriter feel
 - **rusqlite on Rust side** (not tauri-plugin-sql) — type safety, no SQL from frontend
 - **Flat categories from backend, tree built on frontend** — reactive derived store
 - **`ensure_category_path`** — accepts "poems/2026/March", creates missing nodes
-- **800ms debounced auto-save** + save on window close event
-- **Category assignment to leaf nodes** — full path derived via parent chain recursive CTE
+- **800ms debounced auto-save** + flush on document switch + flush on window close
+- **Single category per document** — nullable FK on documents table
+- **Three sidebar modes** — Recent / Category / Tags, toggled via tab buttons
+- **Clicking a doc opens it immediately** — no intermediate metadata screen; metadata is in the top bar
+- **Status bar below editor only** — not full-width, only visible when editing
+- **File import** — via native menu (⌘I) or CLI; title from `# heading` or filename; file creation date preserved
+- **Configurable DB location** — via File menu; persisted in config.json
 
 ## Build & Run
 ```bash
