@@ -1,14 +1,33 @@
 <script lang="ts">
-  import { tick } from "svelte";
+  import { tick, onMount } from "svelte";
+  import { getCurrentWindow } from "@tauri-apps/api/window";
   import { currentDocument, spellcheckEnabled, documents } from "$lib/stores";
   import { updateDocument, listDocuments } from "$lib/api";
 
   let body = $state("");
   let saveTimer: ReturnType<typeof setTimeout> | null = null;
   let textareaEl: HTMLTextAreaElement | undefined = $state();
+  // Track which doc ID the pending body edit belongs to
+  let dirtyDocId: number | null = null;
+  let dirtyBody: string = "";
+
+  function flushSave() {
+    if (saveTimer) {
+      clearTimeout(saveTimer);
+      saveTimer = null;
+    }
+    if (dirtyDocId !== null) {
+      const id = dirtyDocId;
+      const b = dirtyBody;
+      dirtyDocId = null;
+      updateDocument(id, { body: b }).then(() => listDocuments().then((d) => ($documents = d)));
+    }
+  }
 
   $effect(() => {
     if ($currentDocument) {
+      // Flush any pending save for the *previous* document before loading the new one
+      flushSave();
       body = $currentDocument.body;
       focusEnd();
     }
@@ -24,14 +43,26 @@
 
   function handleInput() {
     if (saveTimer) clearTimeout(saveTimer);
+    dirtyDocId = $currentDocument?.id ?? null;
+    dirtyBody = body;
     saveTimer = setTimeout(save, 800);
   }
 
   async function save() {
+    saveTimer = null;
     if (!$currentDocument) return;
+    dirtyDocId = null;
     await updateDocument($currentDocument.id, { body });
     $documents = await listDocuments();
   }
+
+  // Save on window close
+  onMount(() => {
+    const unlisten = getCurrentWindow().onCloseRequested(() => {
+      flushSave();
+    });
+    return () => { unlisten.then((f) => f()); };
+  });
 
   function handleKeydown(e: KeyboardEvent) {
     // Tab inserts spaces

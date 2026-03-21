@@ -17,6 +17,8 @@
 //! pw edit 3 --remove-tag old          # remove the "old" tag
 //! pw edit 3 --category poems/2026     # set category (creates path if needed)
 //! pw edit 3 --clear-category          # remove category assignment
+//! pw import notes/*.md                # import .txt/.md files into the database
+//! pw import --category journal a.txt  # import and assign a category
 //! ```
 
 use clap::{Parser, Subcommand};
@@ -105,6 +107,25 @@ enum Commands {
     Read {
         /// Document ID
         id: i64,
+    },
+
+    /// Import .txt or .md files into the database
+    ///
+    /// Title is taken from the first line if it starts with #, otherwise from
+    /// the filename. The file's creation date is preserved as the document's
+    /// created_at timestamp.
+    Import {
+        /// Files to import (.txt or .md)
+        #[arg(required = true)]
+        files: Vec<PathBuf>,
+
+        /// Assign all imported documents to this category path (e.g. "poems/2026")
+        #[arg(long)]
+        category: Option<String>,
+
+        /// Tag to apply to all imported documents
+        #[arg(long)]
+        tag: Option<String>,
     },
 
     /// Edit a document's metadata (title, tags, category)
@@ -421,6 +442,120 @@ fn cmd_edit(
     }
 }
 
+fn cmd_import(conn: &Connection, files: &[PathBuf], category: Option<&str>, tag: Option<&str>) {
+    let category_id = category.map(|path| ensure_category_path(conn, path));
+    let tags_json = match tag {
+        Some(t) => serde_json::to_string(&vec![t]).unwrap(),
+        None => "[]".to_string(),
+    };
+
+    let mut count = 0u32;
+    let mut skipped = 0u32;
+
+    for path in files {
+        // Validate extension
+        let ext = path
+            .extension()
+            .map(|e| e.to_string_lossy().to_lowercase())
+            .unwrap_or_default();
+        if ext != "txt" && ext != "md" {
+            eprintln!("  Skipping {} (not .txt or .md)", path.display());
+            skipped += 1;
+            continue;
+        }
+
+        let body = match std::fs::read_to_string(path) {
+            Ok(s) => s,
+            Err(e) => {
+                eprintln!("  Failed to read {}: {e}", path.display());
+                skipped += 1;
+                continue;
+            }
+        };
+
+        // Title: first line if it starts with #, otherwise filename minus extension
+        let first_line_is_heading = body.lines().next().map_or(false, |l| l.starts_with('#'));
+        let title = if first_line_is_heading {
+            body.lines()
+                .next()
+                .unwrap()
+                .trim_start_matches('#')
+                .trim()
+                .to_string()
+        } else {
+            path.file_stem()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_else(|| "Untitled".to_string())
+        };
+
+        // Strip heading line from body if used as title
+        let body = if first_line_is_heading {
+            body.lines()
+                .skip(1)
+                .collect::<Vec<_>>()
+                .join("\n")
+                .trim_start_matches('\n')
+                .to_string()
+        } else {
+            body
+        };
+
+        // File creation date
+        let created_at = std::fs::metadata(path)
+            .ok()
+            .and_then(|m| m.created().ok())
+            .map(|t| {
+                let secs = t
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_secs() as i64;
+                let days = secs / 86400;
+                let rem = secs % 86400;
+                let (y, m, d) = days_to_ymd(days);
+                format!(
+                    "{y:04}-{m:02}-{d:02} {:02}:{:02}:{:02}",
+                    rem / 3600,
+                    (rem % 3600) / 60,
+                    rem % 60
+                )
+            });
+
+        if let Some(ref ts) = created_at {
+            conn.execute(
+                "INSERT INTO documents (title, body, tags, category_id, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
+                rusqlite::params![title, body, tags_json, category_id, ts],
+            )
+            .unwrap();
+        } else {
+            conn.execute(
+                "INSERT INTO documents (title, body, tags, category_id) VALUES (?1, ?2, ?3, ?4)",
+                rusqlite::params![title, body, tags_json, category_id],
+            )
+            .unwrap();
+        }
+
+        println!("  Imported: {title}");
+        count += 1;
+    }
+
+    println!("\n{count} imported, {skipped} skipped.");
+}
+
+/// Convert days since Unix epoch to (year, month, day).
+fn days_to_ymd(days: i64) -> (i64, i64, i64) {
+    let z = days + 719468;
+    let era = if z >= 0 { z } else { z - 146096 } / 146097;
+    let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = if m <= 2 { y + 1 } else { y };
+    (y, m, d)
+}
+
 // ── Helpers ────────────────────────────────────────────────────────────
 
 fn build_category_path(conn: &Connection, category_id: i64) -> String {
@@ -502,6 +637,11 @@ fn main() {
             cmd_find(&conn, query.as_deref(), tag.as_deref())
         }
         Commands::Read { id } => cmd_read(&conn, *id),
+        Commands::Import {
+            files,
+            category,
+            tag,
+        } => cmd_import(&conn, files, category.as_deref(), tag.as_deref()),
         Commands::Edit {
             id,
             title,
