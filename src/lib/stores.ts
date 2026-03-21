@@ -11,6 +11,7 @@ export const categories = writable<Category[]>([]);
 export const selectedDocumentId = writable<number | null>(null);
 export const currentDocument = writable<Document | null>(null);
 export const sidebarVisible = writable(true);
+export const sidebarMode = writable<"recent" | "category" | "tags">("recent");
 export const spellcheckEnabled = writable(true);
 
 export const categoryTree = derived(categories, ($categories) => {
