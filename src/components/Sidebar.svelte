@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { onMount } from "svelte";
+  import { listen } from "@tauri-apps/api/event";
   import { sidebarVisible, documents, categories, selectedDocumentId, currentDocument, sidebarMode } from "$lib/stores";
   import { createDocument, listDocuments, listCategories, deleteDocument, getDocument } from "$lib/api";
   import DocumentList from "./DocumentList.svelte";
@@ -20,6 +22,11 @@
     $documents = await listDocuments();
   }
 
+  async function refresh() {
+    $documents = await listDocuments();
+    $categories = await listCategories();
+  }
+
   // Load doc when selection changes
   $effect(() => {
     const id = $selectedDocumentId;
@@ -32,8 +39,15 @@
 
   // Initial data load
   $effect(() => {
-    listDocuments().then((docs) => ($documents = docs));
-    listCategories().then((cats) => ($categories = cats));
+    refresh();
+  });
+
+  // Listen for backend events (e.g. after file import)
+  onMount(() => {
+    const unlisten = listen("documents-changed", () => {
+      refresh();
+    });
+    return () => { unlisten.then((f) => f()); };
   });
 </script>
 
