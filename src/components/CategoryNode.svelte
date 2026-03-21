@@ -1,18 +1,35 @@
 <script lang="ts">
-  import type { CategoryTreeNode } from "$lib/types";
+  import type { CategoryTreeNode, DocumentSummary } from "$lib/types";
   import { deleteCategory, createCategory } from "$lib/api";
-  import { categories } from "$lib/stores";
+  import { categories, documents, selectedDocumentId } from "$lib/stores";
   import { listCategories } from "$lib/api";
   import CategoryNode from "./CategoryNode.svelte";
 
-  let { node }: { node: CategoryTreeNode } = $props();
+  let { node, allDocs = [] }: { node: CategoryTreeNode; allDocs?: DocumentSummary[] } = $props();
 
   let expanded = $state(false);
   let adding = $state(false);
   let newName = $state("");
 
+  // Collect all descendant category IDs (this node + all children recursively)
+  function collectIds(n: CategoryTreeNode): number[] {
+    let ids = [n.id];
+    for (const child of n.children) {
+      ids = ids.concat(collectIds(child));
+    }
+    return ids;
+  }
+
+  let descendantIds = $derived(collectIds(node));
+  let directDocs = $derived(allDocs.filter((d) => d.category_id === node.id));
+  let hasContent = $derived(directDocs.length > 0 || node.children.length > 0);
+
   function toggle() {
     expanded = !expanded;
+  }
+
+  function selectDoc(id: number) {
+    $selectedDocumentId = id;
   }
 
   async function handleDelete() {
@@ -32,7 +49,7 @@
 
 <div class="category-node">
   <div class="node-row">
-    {#if node.children.length > 0}
+    {#if hasContent}
       <button class="toggle" onclick={toggle}>
         {expanded ? "▾" : "▸"}
       </button>
@@ -55,10 +72,17 @@
     </div>
   {/if}
 
-  {#if expanded && node.children.length > 0}
+  {#if expanded}
     <div class="children">
       {#each node.children as child (child.id)}
-        <CategoryNode node={child} />
+        <CategoryNode node={child} {allDocs} />
+      {/each}
+      {#each directDocs as doc (doc.id)}
+        <button
+          class="doc-item"
+          class:selected={$selectedDocumentId === doc.id}
+          onclick={() => selectDoc(doc.id)}
+        >{doc.title}</button>
       {/each}
     </div>
   {/if}
@@ -135,5 +159,26 @@
 
   .children {
     padding-left: 4px;
+  }
+
+  .doc-item {
+    display: block;
+    width: 100%;
+    background: none;
+    border: none;
+    color: #888;
+    font-family: inherit;
+    font-size: 0.85em;
+    padding: 3px 4px 3px 20px;
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .doc-item:hover {
+    color: #d4d4d4;
+  }
+
+  .doc-item.selected {
+    color: #55aa99;
   }
 </style>

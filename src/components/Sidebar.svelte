@@ -1,8 +1,9 @@
 <script lang="ts">
-  import { sidebarVisible, documents, categories, selectedDocumentId, currentDocument } from "$lib/stores";
+  import { sidebarVisible, documents, categories, selectedDocumentId, currentDocument, sidebarMode } from "$lib/stores";
   import { createDocument, listDocuments, listCategories, deleteDocument, getDocument } from "$lib/api";
   import DocumentList from "./DocumentList.svelte";
   import CategoryTree from "./CategoryTree.svelte";
+  import TagList from "./TagList.svelte";
 
   async function handleNewDocument() {
     const doc = await createDocument();
@@ -47,8 +48,32 @@
         {/if}
       </div>
     </div>
-    <DocumentList />
-    <CategoryTree />
+
+    <div class="mode-toggle">
+      <button
+        class="mode-btn"
+        class:active={$sidebarMode === "recent"}
+        onclick={() => ($sidebarMode = "recent")}
+      >Recent</button>
+      <button
+        class="mode-btn"
+        class:active={$sidebarMode === "category"}
+        onclick={() => ($sidebarMode = "category")}
+      >Category</button>
+      <button
+        class="mode-btn"
+        class:active={$sidebarMode === "tags"}
+        onclick={() => ($sidebarMode = "tags")}
+      >Tags</button>
+    </div>
+
+    {#if $sidebarMode === "recent"}
+      <DocumentList />
+    {:else if $sidebarMode === "category"}
+      <CategoryTree />
+    {:else}
+      <TagList />
+    {/if}
   </aside>
 {/if}
 
@@ -100,5 +125,33 @@
 
   .action-btn.delete:hover {
     border-color: #aa5555;
+  }
+
+  .mode-toggle {
+    display: flex;
+    border-bottom: 1px solid #333;
+    flex-shrink: 0;
+  }
+
+  .mode-btn {
+    flex: 1;
+    background: none;
+    border: none;
+    border-bottom: 2px solid transparent;
+    color: #666;
+    cursor: pointer;
+    font-family: inherit;
+    font-size: 0.8em;
+    padding: 8px 0;
+    text-align: center;
+  }
+
+  .mode-btn:hover {
+    color: #888;
+  }
+
+  .mode-btn.active {
+    color: #d4d4d4;
+    border-bottom-color: #55aa99;
   }
 </style>

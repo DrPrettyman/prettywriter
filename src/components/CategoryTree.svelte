@@ -1,10 +1,13 @@
 <script lang="ts">
-  import { categoryTree, categories } from "$lib/stores";
+  import { categoryTree, categories, documents, selectedDocumentId } from "$lib/stores";
   import { createCategory, listCategories } from "$lib/api";
   import CategoryNode from "./CategoryNode.svelte";
 
   let adding = $state(false);
   let newName = $state("");
+
+  let allDocs = $derived($documents);
+  let uncategorized = $derived(allDocs.filter((d) => d.category_id === null));
 
   async function handleAdd() {
     if (!newName.trim()) return;
@@ -12,6 +15,10 @@
     newName = "";
     adding = false;
     $categories = await listCategories();
+  }
+
+  function selectDoc(id: number) {
+    $selectedDocumentId = id;
   }
 </script>
 
@@ -33,16 +40,32 @@
   {/if}
 
   {#each $categoryTree as node (node.id)}
-    <CategoryNode {node} />
-  {:else}
-    <div class="empty">No categories.</div>
+    <CategoryNode {node} {allDocs} />
   {/each}
+
+  {#if uncategorized.length > 0}
+    <div class="uncategorized">
+      <span class="uncat-label">Uncategorized</span>
+      {#each uncategorized as doc (doc.id)}
+        <button
+          class="doc-item"
+          class:selected={$selectedDocumentId === doc.id}
+          onclick={() => selectDoc(doc.id)}
+        >{doc.title}</button>
+      {/each}
+    </div>
+  {/if}
+
+  {#if $categoryTree.length === 0 && uncategorized.length === 0}
+    <div class="empty">No documents yet.</div>
+  {/if}
 </div>
 
 <style>
   .category-tree {
-    border-top: 1px solid #333;
-    padding: 8px 0;
+    overflow-y: auto;
+    flex: 1;
+    padding: 4px 0;
   }
 
   .tree-header {
@@ -86,6 +109,41 @@
     font-size: 0.85em;
     width: 100%;
     box-sizing: border-box;
+  }
+
+  .uncategorized {
+    padding: 8px 0 0 12px;
+    border-top: 1px solid #333;
+    margin-top: 4px;
+  }
+
+  .uncat-label {
+    display: block;
+    font-size: 0.8em;
+    color: #666;
+    padding: 0 4px 4px;
+    font-style: italic;
+  }
+
+  .doc-item {
+    display: block;
+    width: 100%;
+    background: none;
+    border: none;
+    color: #888;
+    font-family: inherit;
+    font-size: 0.85em;
+    padding: 3px 4px 3px 20px;
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .doc-item:hover {
+    color: #d4d4d4;
+  }
+
+  .doc-item.selected {
+    color: #55aa99;
   }
 
   .empty {
