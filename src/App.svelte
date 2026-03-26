@@ -7,6 +7,7 @@
     sidebarVisible,
     selectedDocumentId,
     currentDocument,
+    editorFontSize,
   } from "$lib/stores";
 
   function toggleSidebar() {
@@ -18,6 +19,16 @@
     if (e.metaKey && e.key === "b") {
       e.preventDefault();
       toggleSidebar();
+    }
+    // Cmd+= / Cmd++ zoom in
+    if (e.metaKey && (e.key === "=" || e.key === "+")) {
+      e.preventDefault();
+      $editorFontSize = Math.min($editorFontSize + 2, 40);
+    }
+    // Cmd+- zoom out
+    if (e.metaKey && e.key === "-") {
+      e.preventDefault();
+      $editorFontSize = Math.max($editorFontSize - 2, 10);
     }
     // Escape deselects current document
     if (e.key === "Escape" && $selectedDocumentId) {

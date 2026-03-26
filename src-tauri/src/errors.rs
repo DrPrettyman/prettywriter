@@ -5,6 +5,7 @@ pub enum AppError {
     Database(rusqlite::Error),
     NotFound(String),
     Json(serde_json::Error),
+    Io(std::io::Error),
 }
 
 impl fmt::Display for AppError {
@@ -13,6 +14,7 @@ impl fmt::Display for AppError {
             AppError::Database(e) => write!(f, "Database error: {e}"),
             AppError::NotFound(msg) => write!(f, "Not found: {msg}"),
             AppError::Json(e) => write!(f, "JSON error: {e}"),
+            AppError::Io(e) => write!(f, "IO error: {e}"),
         }
     }
 }
@@ -28,6 +30,12 @@ impl From<rusqlite::Error> for AppError {
 impl From<serde_json::Error> for AppError {
     fn from(e: serde_json::Error) -> Self {
         AppError::Json(e)
+    }
+}
+
+impl From<std::io::Error> for AppError {
+    fn from(e: std::io::Error) -> Self {
+        AppError::Io(e)
     }
 }
 

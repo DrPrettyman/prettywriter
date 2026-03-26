@@ -71,43 +71,5 @@ pub fn delete_category(id: i64, db: State<'_, AppDatabase>) -> Result<(), String
 #[tauri::command]
 pub fn ensure_category_path(path: String, db: State<'_, AppDatabase>) -> Result<i64, String> {
     let conn = db.conn.lock().unwrap();
-    let parts: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
-
-    if parts.is_empty() {
-        return Err("Empty category path".to_string());
-    }
-
-    let mut parent_id: Option<i64> = None;
-
-    for part in &parts {
-        let existing: Option<i64> = if let Some(pid) = parent_id {
-            conn.query_row(
-                "SELECT id FROM categories WHERE name = ?1 AND parent_id = ?2",
-                rusqlite::params![part, pid],
-                |row| row.get(0),
-            )
-            .ok()
-        } else {
-            conn.query_row(
-                "SELECT id FROM categories WHERE name = ?1 AND parent_id IS NULL",
-                rusqlite::params![part],
-                |row| row.get(0),
-            )
-            .ok()
-        };
-
-        parent_id = Some(match existing {
-            Some(id) => id,
-            None => {
-                conn.execute(
-                    "INSERT INTO categories (name, parent_id) VALUES (?1, ?2)",
-                    rusqlite::params![part, parent_id],
-                )
-                .map_err(|e| e.to_string())?;
-                conn.last_insert_rowid()
-            }
-        });
-    }
-
-    Ok(parent_id.unwrap())
+    crate::db::ensure_category_path(&conn, &path).map_err(|e| e.to_string())
 }

@@ -1,7 +1,9 @@
 <script lang="ts">
   import { tick, onMount } from "svelte";
-  import { getCurrentWindow } from "@tauri-apps/api/window";
-  import { currentDocument, spellcheckEnabled, documents } from "$lib/stores";
+  import { currentDocument, spellcheckEnabled, documents, editorFontSize, editorWidth } from "$lib/stores";
+
+  const widthSteps = ["480px", "600px", "720px", "none", "none"];
+  let maxWidth = $derived(widthSteps[$editorWidth] ?? "none");
   import { updateDocument, listDocuments } from "$lib/api";
 
   let body = $state("");
@@ -56,12 +58,11 @@
     $documents = await listDocuments();
   }
 
-  // Save on window close
+  // Flush pending save on window close
   onMount(() => {
-    const unlisten = getCurrentWindow().onCloseRequested(() => {
-      flushSave();
-    });
-    return () => { unlisten.then((f) => f()); };
+    function onBeforeUnload() { flushSave(); }
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
   });
 
   function handleKeydown(e: KeyboardEvent) {
@@ -84,6 +85,7 @@
   <div class="editor-container">
     <textarea
       class="editor"
+      style="font-size: {$editorFontSize}px; max-width: {maxWidth}"
       bind:this={textareaEl}
       bind:value={body}
       oninput={handleInput}
@@ -98,6 +100,7 @@
   .editor-container {
     flex: 1;
     display: flex;
+    justify-content: center;
     overflow: hidden;
   }
 

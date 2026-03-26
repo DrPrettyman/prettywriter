@@ -18,10 +18,12 @@
 //! pw edit 3 --category poems/2026     # set category (creates path if needed)
 //! pw edit 3 --clear-category          # remove category assignment
 //! pw import notes/*.md                # import .txt/.md files into the database
+//! pw import ~/writing/                # import a folder tree (subfolder → category)
 //! pw import --category journal a.txt  # import and assign a category
 //! ```
 
 use clap::{Parser, Subcommand};
+use prettywriter_lib::{db, import};
 use rusqlite::Connection;
 use std::path::PathBuf;
 use std::process;
@@ -109,17 +111,22 @@ enum Commands {
         id: i64,
     },
 
-    /// Import .txt or .md files into the database
+    /// Import .txt/.md/.docx files or folders into the database
     ///
-    /// Title is taken from the first line if it starts with #, otherwise from
-    /// the filename. The file's creation date is preserved as the document's
-    /// created_at timestamp.
+    /// Accepts individual files or directories. When a directory is given,
+    /// it is walked recursively — subfolder structure becomes categories
+    /// (e.g. `poems/2026/haiku.md` → category "poems/2026").
+    ///
+    /// Title is taken from the first line if it starts with #, otherwise
+    /// from the filename. For .docx files, text is extracted from the
+    /// document XML. The file's creation date is preserved.
     Import {
-        /// Files to import (.txt or .md)
+        /// Files or directories to import (.txt, .md, or .docx)
         #[arg(required = true)]
-        files: Vec<PathBuf>,
+        paths: Vec<PathBuf>,
 
-        /// Assign all imported documents to this category path (e.g. "poems/2026")
+        /// Category path prefix (e.g. "poems/2026"). For directories,
+        /// this is prepended to the subfolder-derived category.
         #[arg(long)]
         category: Option<String>,
 
@@ -189,7 +196,6 @@ fn cmd_categories(conn: &Connection) {
     fn print_tree(cats: &[Cat], parent_id: Option<i64>, indent: usize) {
         for cat in cats.iter().filter(|c| c.parent_id == parent_id) {
             let prefix = "  ".repeat(indent);
-            // Count docs in this category
             println!("{prefix}{}/  (id: {})", cat.name, cat.id);
             print_tree(cats, Some(cat.id), indent + 1);
         }
@@ -235,7 +241,6 @@ fn cmd_find(conn: &Connection, query: Option<&str>, tag: Option<&str>) {
     let mut results: Vec<(i64, String, String, String)> = Vec::new();
 
     if let Some(tag_filter) = tag {
-        // Search by tag — scan documents whose JSON tags array contains the tag
         let mut stmt = conn
             .prepare(
                 "SELECT id, title, tags, updated_at FROM documents ORDER BY updated_at DESC",
@@ -278,7 +283,6 @@ fn cmd_find(conn: &Connection, query: Option<&str>, tag: Option<&str>) {
             .filter_map(|r| r.ok())
             .collect();
     } else {
-        // No filter — list all
         let mut stmt = conn
             .prepare(
                 "SELECT id, title, tags, updated_at FROM documents ORDER BY updated_at DESC",
@@ -351,7 +355,6 @@ fn cmd_edit(
     category: Option<&str>,
     clear_category: bool,
 ) {
-    // Verify document exists
     let exists: bool = conn
         .query_row(
             "SELECT COUNT(*) FROM documents WHERE id = ?1",
@@ -419,7 +422,10 @@ fn cmd_edit(
     }
 
     if let Some(cat_path) = category {
-        let leaf_id = ensure_category_path(conn, cat_path);
+        let leaf_id = db::ensure_category_path(conn, cat_path).unwrap_or_else(|e| {
+            eprintln!("Failed to create category '{cat_path}': {e}");
+            process::exit(1);
+        });
         conn.execute(
             "UPDATE documents SET category_id = ?1, updated_at = datetime('now') WHERE id = ?2",
             rusqlite::params![leaf_id, id],
@@ -442,8 +448,7 @@ fn cmd_edit(
     }
 }
 
-fn cmd_import(conn: &Connection, files: &[PathBuf], category: Option<&str>, tag: Option<&str>) {
-    let category_id = category.map(|path| ensure_category_path(conn, path));
+fn cmd_import(conn: &Connection, paths: &[PathBuf], category_prefix: Option<&str>, tag: Option<&str>) {
     let tags_json = match tag {
         Some(t) => serde_json::to_string(&vec![t]).unwrap(),
         None => "[]".to_string(),
@@ -452,108 +457,71 @@ fn cmd_import(conn: &Connection, files: &[PathBuf], category: Option<&str>, tag:
     let mut count = 0u32;
     let mut skipped = 0u32;
 
-    for path in files {
-        // Validate extension
-        let ext = path
+    // Expand paths: directories become their recursive file contents,
+    // individual files are kept as-is
+    let mut file_entries: Vec<(PathBuf, Option<String>)> = Vec::new();
+
+    for path in paths {
+        if path.is_dir() {
+            // Folder name becomes the top-level category
+            let dir_name = path.file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_else(|| "Imported".to_string());
+            let entries = import::collect_files_from_dir(path);
+            for (file_path, sub_cat) in entries {
+                let cat = match sub_cat {
+                    Some(sub) => Some(format!("{dir_name}/{sub}")),
+                    None => Some(dir_name.clone()),
+                };
+                file_entries.push((file_path, cat));
+            }
+        } else {
+            file_entries.push((path.clone(), None));
+        }
+    }
+
+    for (file_path, dir_category) in &file_entries {
+        // Validate extension for single files (collect_files_from_dir already filters)
+        let ext = file_path
             .extension()
             .map(|e| e.to_string_lossy().to_lowercase())
             .unwrap_or_default();
-        if ext != "txt" && ext != "md" {
-            eprintln!("  Skipping {} (not .txt or .md)", path.display());
+        if !import::is_supported_ext(&ext) {
+            eprintln!("  Skipping {} (unsupported format)", file_path.display());
             skipped += 1;
             continue;
         }
 
-        let body = match std::fs::read_to_string(path) {
-            Ok(s) => s,
+        let data = match import::parse_file(file_path) {
+            Ok(d) => d,
             Err(e) => {
-                eprintln!("  Failed to read {}: {e}", path.display());
+                eprintln!("  Failed to read {}: {e}", file_path.display());
                 skipped += 1;
                 continue;
             }
         };
 
-        // Title: first line if it starts with #, otherwise filename minus extension
-        let first_line_is_heading = body.lines().next().map_or(false, |l| l.starts_with('#'));
-        let title = if first_line_is_heading {
-            body.lines()
-                .next()
-                .unwrap()
-                .trim_start_matches('#')
-                .trim()
-                .to_string()
-        } else {
-            path.file_stem()
-                .map(|s| s.to_string_lossy().to_string())
-                .unwrap_or_else(|| "Untitled".to_string())
+        // Build final category: prefix + dir-derived category
+        let final_category = match (category_prefix, dir_category.as_deref()) {
+            (Some(prefix), Some(subpath)) => Some(format!("{prefix}/{subpath}")),
+            (Some(prefix), None) => Some(prefix.to_string()),
+            (None, Some(subpath)) => Some(subpath.to_string()),
+            (None, None) => None,
         };
 
-        // Strip heading line from body if used as title
-        let body = if first_line_is_heading {
-            body.lines()
-                .skip(1)
-                .collect::<Vec<_>>()
-                .join("\n")
-                .trim_start_matches('\n')
-                .to_string()
-        } else {
-            body
-        };
+        let category_id = final_category.as_deref().map(|cat_path| {
+            db::ensure_category_path(conn, cat_path).unwrap_or_else(|e| {
+                eprintln!("Failed to create category '{cat_path}': {e}");
+                process::exit(1);
+            })
+        });
 
-        // File creation date
-        let created_at = std::fs::metadata(path)
-            .ok()
-            .and_then(|m| m.created().ok())
-            .map(|t| {
-                let secs = t
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap_or_default()
-                    .as_secs() as i64;
-                let days = secs / 86400;
-                let rem = secs % 86400;
-                let (y, m, d) = days_to_ymd(days);
-                format!(
-                    "{y:04}-{m:02}-{d:02} {:02}:{:02}:{:02}",
-                    rem / 3600,
-                    (rem % 3600) / 60,
-                    rem % 60
-                )
-            });
-
-        if let Some(ref ts) = created_at {
-            conn.execute(
-                "INSERT INTO documents (title, body, tags, category_id, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
-                rusqlite::params![title, body, tags_json, category_id, ts],
-            )
-            .unwrap();
-        } else {
-            conn.execute(
-                "INSERT INTO documents (title, body, tags, category_id) VALUES (?1, ?2, ?3, ?4)",
-                rusqlite::params![title, body, tags_json, category_id],
-            )
-            .unwrap();
-        }
-
-        println!("  Imported: {title}");
+        import::insert_document(conn, &data, category_id, &tags_json);
+        println!("  Imported: {}", data.title);
         count += 1;
     }
 
     println!("\n{count} imported, {skipped} skipped.");
-}
-
-/// Convert days since Unix epoch to (year, month, day).
-fn days_to_ymd(days: i64) -> (i64, i64, i64) {
-    let z = days + 719468;
-    let era = if z >= 0 { z } else { z - 146096 } / 146097;
-    let doe = z - era * 146097;
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
-    let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let y = if m <= 2 { y + 1 } else { y };
-    (y, m, d)
 }
 
 // ── Helpers ────────────────────────────────────────────────────────────
@@ -581,48 +549,6 @@ fn build_category_path(conn: &Connection, category_id: i64) -> String {
     parts.join("/")
 }
 
-fn ensure_category_path(conn: &Connection, path: &str) -> i64 {
-    let parts: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
-    if parts.is_empty() {
-        eprintln!("Empty category path.");
-        process::exit(1);
-    }
-
-    let mut parent_id: Option<i64> = None;
-
-    for part in &parts {
-        let existing: Option<i64> = if let Some(pid) = parent_id {
-            conn.query_row(
-                "SELECT id FROM categories WHERE name = ?1 AND parent_id = ?2",
-                rusqlite::params![part, pid],
-                |row| row.get(0),
-            )
-            .ok()
-        } else {
-            conn.query_row(
-                "SELECT id FROM categories WHERE name = ?1 AND parent_id IS NULL",
-                rusqlite::params![part],
-                |row| row.get(0),
-            )
-            .ok()
-        };
-
-        parent_id = Some(match existing {
-            Some(id) => id,
-            None => {
-                conn.execute(
-                    "INSERT INTO categories (name, parent_id) VALUES (?1, ?2)",
-                    rusqlite::params![part, parent_id],
-                )
-                .unwrap();
-                conn.last_insert_rowid()
-            }
-        });
-    }
-
-    parent_id.unwrap()
-}
-
 // ── Main ───────────────────────────────────────────────────────────────
 
 fn main() {
@@ -638,10 +564,10 @@ fn main() {
         }
         Commands::Read { id } => cmd_read(&conn, *id),
         Commands::Import {
-            files,
+            paths,
             category,
             tag,
-        } => cmd_import(&conn, files, category.as_deref(), tag.as_deref()),
+        } => cmd_import(&conn, paths, category.as_deref(), tag.as_deref()),
         Commands::Edit {
             id,
             title,

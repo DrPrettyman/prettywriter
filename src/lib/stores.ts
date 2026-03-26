@@ -13,6 +13,8 @@ export const currentDocument = writable<Document | null>(null);
 export const sidebarVisible = writable(true);
 export const sidebarMode = writable<"recent" | "category" | "tags">("recent");
 export const spellcheckEnabled = writable(true);
+export const editorFontSize = writable(12);
+export const editorWidth = writable(3); // index into width steps
 
 export const categoryTree = derived(categories, ($categories) => {
   const map = new Map<number, CategoryTreeNode>();

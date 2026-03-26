@@ -101,3 +101,45 @@ impl AppDatabase {
         Ok(())
     }
 }
+
+/// Accepts a path like "poems/2026/March" and creates any missing category
+/// nodes, returning the leaf category ID.
+pub fn ensure_category_path(conn: &Connection, path: &str) -> Result<i64, AppError> {
+    let parts: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
+    if parts.is_empty() {
+        return Err(AppError::NotFound("Empty category path".to_string()));
+    }
+
+    let mut parent_id: Option<i64> = None;
+
+    for part in &parts {
+        let existing: Option<i64> = if let Some(pid) = parent_id {
+            conn.query_row(
+                "SELECT id FROM categories WHERE name = ?1 AND parent_id = ?2",
+                rusqlite::params![part, pid],
+                |row| row.get(0),
+            )
+            .ok()
+        } else {
+            conn.query_row(
+                "SELECT id FROM categories WHERE name = ?1 AND parent_id IS NULL",
+                rusqlite::params![part],
+                |row| row.get(0),
+            )
+            .ok()
+        };
+
+        parent_id = Some(match existing {
+            Some(id) => id,
+            None => {
+                conn.execute(
+                    "INSERT INTO categories (name, parent_id) VALUES (?1, ?2)",
+                    rusqlite::params![part, parent_id],
+                )?;
+                conn.last_insert_rowid()
+            }
+        });
+    }
+
+    Ok(parent_id.unwrap())
+}
