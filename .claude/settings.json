@@ -25,7 +25,8 @@
       "Bash(grep -n \"pub enum FilePath\\\\|pub struct FilePath\\\\|impl.*FilePath\\\\|fn.*path\" /Users/joshua/.cargo/registry/src/index.crates.io-*/tauri-plugin-dialog-*/src/lib.rs)",
       "Bash(grep -rn \"FilePath\" /Users/joshua/.cargo/registry/src/index.crates.io-*/tauri-plugin-dialog-*/src/lib.rs)",
       "Bash(grep -n \"pub enum FilePath\\\\|fn.*path_buf\\\\|fn.*as_path\\\\|fn.*into_path\\\\|impl.*Into.*Path\\\\|impl.*AsRef.*Path\\\\|impl.*From.*FilePath\" /Users/joshua/.cargo/registry/src/index.crates.io-*/tauri-plugin-fs-*/src/lib.rs)",
-      "Bash(grep -rn \"pub enum FilePath\\\\|pub struct FilePath\" /Users/joshua/.cargo/registry/src/index.crates.io-*/tauri-plugin-fs-*/src/)"
+      "Bash(grep -rn \"pub enum FilePath\\\\|pub struct FilePath\" /Users/joshua/.cargo/registry/src/index.crates.io-*/tauri-plugin-fs-*/src/)",
+      "Bash(rustc --version)"
     ]
   }
 }

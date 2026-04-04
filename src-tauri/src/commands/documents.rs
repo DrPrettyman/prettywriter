@@ -18,7 +18,8 @@ pub fn list_documents(db: State<'_, AppDatabase>) -> Result<Vec<DocumentSummary>
             let body: String = row.get(2)?;
             let preview = body.lines().take(2).collect::<Vec<_>>().join(" ");
             let preview = if preview.len() > 120 {
-                format!("{}...", &preview[..120])
+                let end = preview.floor_char_boundary(120);
+                format!("{}...", &preview[..end])
             } else {
                 preview
             };
